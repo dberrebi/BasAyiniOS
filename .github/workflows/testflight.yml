@@ -9,6 +9,10 @@ on:
     workflows: [iOS]
     types: [completed]
     branches: [main]
+  # Temporary: archive this branch without uploading, to check signing.
+  # Removed before merge.
+  push:
+    branches: [cursor/fix-testflight-signing-5c5b]
   workflow_dispatch:
     inputs:
       upload:
@@ -27,6 +31,7 @@ jobs:
     # filter above, so check that this was a passing run of a push to this repository.
     if: >-
       github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'push' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
@@ -90,13 +95,15 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          # workflow_run has no inputs and always uploads. A manual run uploads
-          # only when its upload input is true, which is the Actions tab default.
+          # workflow_run always uploads. A manual run uploads only when its upload
+          # input is true (the Actions tab default). Any other event, including the
+          # signing check on this branch, exports and does not upload.
           upload_input=$(printf '%s' "${UPLOAD_INPUT:-}" | tr '[:upper:]' '[:lower:]')
-          if [ "${EVENT_NAME:-}" != "workflow_dispatch" ] || [ "$upload_input" = "true" ]; then
+          upload=false
+          if [ "${EVENT_NAME:-}" = "workflow_run" ]; then
             upload=true
-          else
-            upload=false
+          elif [ "${EVENT_NAME:-}" = "workflow_dispatch" ] && [ "$upload_input" = "true" ]; then
+            upload=true
           fi
           if [ "$upload" = "true" ]; then
             echo "App Store Connect destination: upload"
