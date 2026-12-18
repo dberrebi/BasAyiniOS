@@ -2,13 +2,19 @@ name: TestFlight
 
 # Uploads a main commit only after the iOS workflow (the data check, the build and every
 # unit and UI test) has passed on it. A manual run from the Actions tab uploads the commit
-# it is started on, without waiting for tests.
+# it is started on, without waiting for tests. Set upload to false to archive and export
+# a distribution-signed build without sending it to App Store Connect.
 on:
   workflow_run:
     workflows: [iOS]
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload the signed build to App Store Connect
+        type: boolean
+        default: true
 
 # Do not cancel an upload that has already started. A newer run waits.
 concurrency:
@@ -79,37 +85,63 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          EVENT_NAME: ${{ github.event_name }}
+          UPLOAD_INPUT: ${{ inputs.upload }}
         run: |
           set -euo pipefail
           umask 077
+          # workflow_run has no inputs and always uploads. A manual run uploads
+          # only when its upload input is true, which is the Actions tab default.
+          upload_input=$(printf '%s' "${UPLOAD_INPUT:-}" | tr '[:upper:]' '[:lower:]')
+          if [ "${EVENT_NAME:-}" != "workflow_dispatch" ] || [ "$upload_input" = "true" ]; then
+            upload=true
+          else
+            upload=false
+          fi
+          if [ "$upload" = "true" ]; then
+            echo "App Store Connect destination: upload"
+          else
+            echo "App Store Connect destination: export"
+          fi
+
           key_dir="${RUNNER_TEMP}/asc-key"
           mkdir -p "$key_dir"
           key_path="${key_dir}/AuthKey.p8"
-          rm_key() { rm -f "$key_path"; }
-          trap rm_key EXIT
+          inspect_dir=""
+          cleanup() {
+            rm -f "$key_path"
+            if [ -n "$inspect_dir" ]; then
+              rm -rf "$inspect_dir"
+            fi
+          }
+          trap cleanup EXIT
           printf '%s\n' "$ASC_KEY_P8" > "$key_path"
 
           archive="${RUNNER_TEMP}/BasAyin.xcarchive"
           export_dir="${RUNNER_TEMP}/app-store-export"
           plist="${RUNNER_TEMP}/ExportOptions.plist"
-          python3 - "$plist" "$APPLE_TEAM_ID" <<'PY'
+          python3 - "$plist" "$APPLE_TEAM_ID" "$upload" <<'PY'
           import plistlib
           import sys
-          path, team = sys.argv[1], sys.argv[2]
+          path, team, upload = sys.argv[1], sys.argv[2], sys.argv[3] == "true"
           with open(path, "wb") as handle:
               plistlib.dump(
                   {
                       "method": "app-store-connect",
-                      "destination": "upload",
+                      "destination": "upload" if upload else "export",
                       "signingStyle": "automatic",
                       "teamID": team,
-                      "uploadSymbols": True,
+                      "uploadSymbols": upload,
                       "manageAppVersionAndBuildNumber": False,
                   },
                   handle,
               )
           PY
 
+          # Automatic signing picks the identity. Naming "Apple Distribution"
+          # here makes Xcode reject the archive: the target is automatically
+          # signed for development, so a manual distribution identity conflicts.
+          # Export with method app-store-connect signs the build for distribution.
           xcodebuild archive \
             -project BasAyin/BasAyin.xcodeproj \
             -scheme BasAyin \
@@ -124,7 +156,6 @@ jobs:
             CODE_SIGN_STYLE=Automatic \
             CODE_SIGNING_ALLOWED=YES \
             CODE_SIGNING_REQUIRED=YES \
-            "CODE_SIGN_IDENTITY=Apple Distribution" \
             CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}" \
             COMPILER_INDEX_STORE_ENABLE=NO
 
@@ -137,6 +168,30 @@ jobs:
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 
-          rm_key
+          if [ "$upload" = "false" ]; then
+            ipa=$(find "$export_dir" -name '*.ipa' -print -quit)
+            test -n "$ipa"
+            inspect_dir=$(mktemp -d)
+            unzip -q "$ipa" -d "$inspect_dir"
+            signed_app="$inspect_dir/Payload/BasAyin.app"
+            test -d "$signed_app"
+            python3 -I scripts/check_appstore_signature.py \
+              --app "$signed_app" \
+              --bundle-id app.basayin.BasAyin \
+              --team-id "$APPLE_TEAM_ID" \
+              --label "Exported app" \
+              --require-app-store
+            archive_app="$archive/Products/Applications/BasAyin.app"
+            if [ -d "$archive_app" ]; then
+              python3 -I scripts/check_appstore_signature.py \
+                --app "$archive_app" \
+                --bundle-id app.basayin.BasAyin \
+                --team-id "$APPLE_TEAM_ID" \
+                --label "Archive"
+            fi
+            echo "Signed export finished. The build was not uploaded. Build number ${GITHUB_RUN_NUMBER}."
+          else
+            echo "Upload finished. The .p8 file was deleted. Build number ${GITHUB_RUN_NUMBER}."
+          fi
+          cleanup
           trap - EXIT
-          echo "Upload finished. The .p8 file was deleted. Build number ${GITHUB_RUN_NUMBER}."

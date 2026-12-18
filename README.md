@@ -46,7 +46,7 @@ This uses a free Apple ID, not the paid Apple Developer Program. Apple's Persona
 
 ## Install with TestFlight
 
-This path uses the paid Apple Developer Program. `.github/workflows/testflight.yml` runs when the iOS workflow passes on a push to `main` (the data check, the build, and every unit and UI test), and uploads the commit that was tested. A manual run from the Actions tab (workflow_dispatch) uploads the commit it is started on without waiting for tests. Until the four secrets exist, the workflow prints which names are missing and finishes green.
+This path uses the paid Apple Developer Program. `.github/workflows/testflight.yml` runs when the iOS workflow passes on a push to `main` (the data check, the build, and every unit and UI test), and uploads the commit that was tested. A manual run from the Actions tab (workflow_dispatch) uploads the commit it is started on without waiting for tests. Turn the upload input off to archive and export a distribution-signed build without sending it to App Store Connect. Until the four secrets exist, the workflow prints which names are missing and finishes green.
 
 Add the secrets under the repository's Settings → Secrets and variables → Actions → Repository secrets. Do not commit them.
 
