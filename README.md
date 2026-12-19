@@ -46,7 +46,7 @@ This uses a free Apple ID, not the paid Apple Developer Program. Apple's Persona
 
 ## Install with TestFlight
 
-This path uses the paid Apple Developer Program. `.github/workflows/testflight.yml` runs when the iOS workflow passes on a push to `main` (the data check, the build, and every unit and UI test), and uploads the commit that was tested. A manual run from the Actions tab (workflow_dispatch) uploads the commit it is started on without waiting for tests. Until the four secrets exist, the workflow prints which names are missing and finishes green.
+This path uses the paid Apple Developer Program. `.github/workflows/testflight.yml` runs when the iOS workflow passes on a push to `main` (the data check, the build, and every unit and UI test), and uploads the commit that was tested. A manual run from the Actions tab (workflow_dispatch) uploads the commit it is started on without waiting for tests. Turn the upload input off to archive and export a distribution-signed build without sending it to App Store Connect. Until the four secrets exist, the workflow prints which names are missing and finishes green.
 
 Add the secrets under the repository's Settings → Secrets and variables → Actions → Repository secrets. Do not commit them.
 
@@ -57,7 +57,7 @@ Add the secrets under the repository's Settings → Secrets and variables → Ac
 | `ASC_ISSUER_ID` | The Issuer ID shown above the keys on that same page. |
 | `ASC_KEY_P8` | The raw text of the downloaded `.p8` file, including the `BEGIN PRIVATE KEY` and `END PRIVATE KEY` lines. |
 
-Create the API key in App Store Connect → Users and Access → Integrations → App Store Connect API, with a role that can upload builds (Admin or App Manager). The workflow writes the key to a temporary file and deletes it when the step ends. The build number is `github.run_number`; the marketing version stays 1.0.
+Create the API key in App Store Connect → Users and Access → Integrations → App Store Connect API, with the Admin role. Automatic signing asks Apple to create the distribution certificate and the App Store profile. A Developer or App Manager key can sign in and still fail that step with "Cloud signing permission error". A key's role cannot be changed later; generate a new Admin key and replace `ASC_KEY_ID` and `ASC_KEY_P8`. The workflow writes the key to a temporary file and deletes it when the step ends. The build number is `github.run_number`; the marketing version stays 1.0.
 
 The bundle id is `app.basayin.BasAyin`. App Store Connect needs an app record with that id before an upload can be processed. The workflow does not create the record.
 
