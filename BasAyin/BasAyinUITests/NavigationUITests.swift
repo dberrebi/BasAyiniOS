@@ -52,10 +52,12 @@ final class NavigationUITests: XCTestCase {
         openHistoryAndAssertEmpty(in: app)
 
         openVayishlach(in: app)
-        for _ in 0..<6 {
-            app.swipeUp()
-        }
-        goBack(in: app)
+        // Fast swipes, then Back at once. The launch argument lengthens the settle
+        // delay, so this fails unless leaving after a scroll saves the place.
+        app.swipeUp(velocity: .fast)
+        app.swipeUp(velocity: .fast)
+        app.swipeUp(velocity: .fast)
+        tapBackImmediately(in: app)
         goBack(in: app)
 
         let resume = app.descendants(matching: .any)["home.resume"]
@@ -107,6 +109,9 @@ final class NavigationUITests: XCTestCase {
             "-reset-library",
             "-ui.language", "he",
             "-reading-opening-delay", "120",
+            // Keep the post-scroll dwell longer than this test, so a pass means
+            // leaving after a scroll saved the place, not that a pause elapsed.
+            "-reading-settle-delay", "30",
         ]
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["home.resume"].waitForExistence(timeout: 90))
@@ -137,6 +142,13 @@ final class NavigationUITests: XCTestCase {
     private func goBack(in app: XCUIApplication) {
         let back = app.navigationBars.buttons["BackButton"]
         XCTAssertTrue(back.waitForExistence(timeout: 10), "Missing Back button")
+        back.tap()
+    }
+
+    /// Taps Back without an extra existence wait, so leaving stays close to the last scroll.
+    private func tapBackImmediately(in app: XCUIApplication) {
+        let back = app.navigationBars.buttons["BackButton"]
+        XCTAssertTrue(back.exists, "Missing Back button")
         back.tap()
     }
 

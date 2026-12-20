@@ -55,7 +55,11 @@ struct ReadingVisit: Equatable {
 
     /// Records the paragraph now at the top. Returns how long it must stay there
     /// before it is saved, or nil when the top paragraph has not changed.
-    mutating func noteTop(_ id: Int, openingDelay: TimeInterval) -> TimeInterval? {
+    mutating func noteTop(
+        _ id: Int,
+        openingDelay: TimeInterval,
+        settleDelay: TimeInterval = Self.settleDelay
+    ) -> TimeInterval? {
         guard id != topID else { return nil }
         topID = id
         if initialTopID == nil {
@@ -63,7 +67,7 @@ struct ReadingVisit: Equatable {
         } else if id != initialTopID {
             hasScrolled = true
         }
-        return hasScrolled ? Self.settleDelay : openingDelay
+        return hasScrolled ? settleDelay : openingDelay
     }
 
     /// Marks `id` as saved if it is not already the last saved paragraph.
@@ -95,6 +99,16 @@ struct ReadingView: View {
     /// The star grows with the system text size, so at the largest sizes it keeps clear of the text.
     @ScaledMetric(relativeTo: .body) private var starSize: CGFloat = 32
 
+    /// After a scroll, a paragraph counts once it stays at the top this long.
+    /// UI tests can lengthen it with `-reading-settle-delay <seconds>`, so leaving
+    /// immediately still has to save on disappear even on a slow simulator.
+    private static let settleDelay: TimeInterval = {
+        if let value = AppSettings.launchValue("-reading-settle-delay"),
+           let seconds = Double(value), seconds > 0 {
+            return seconds
+        }
+        return ReadingVisit.settleDelay
+    }()
     /// Without any scrolling, the paragraph a screen opened on counts only after this
     /// long (20 seconds), so opening This week just to look does not count. UI tests can
     /// lengthen it with `-reading-opening-delay <seconds>`, so a brief look stays brief
@@ -301,7 +315,11 @@ struct ReadingView: View {
         guard allowTracking else { return }
         let nearTop = anchors.filter { $0.minY >= -8 && $0.minY < 140 }
         guard let pick = nearTop.min(by: { $0.minY < $1.minY }),
-              let delay = visit.noteTop(pick.id, openingDelay: Self.openingDelay) else { return }
+              let delay = visit.noteTop(
+                pick.id,
+                openingDelay: Self.openingDelay,
+                settleDelay: Self.settleDelay
+              ) else { return }
         let id = pick.id
         dwell?.cancel()
         dwell = Task { @MainActor in
