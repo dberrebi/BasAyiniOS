@@ -121,6 +121,38 @@ final class BasAyinTests: XCTestCase {
         XCTAssertFalse(AppSettings.usesIsraelCalendar(regionCode: nil))
     }
 
+    func testReadingVisitSavesAfterAShortPauseOnceTheReaderHasScrolled() {
+        var visit = ReadingVisit()
+        XCTAssertEqual(visit.noteTop(1_001, openingDelay: 20), 20)
+        XCTAssertNil(visit.noteTop(1_001, openingDelay: 20), "The same top paragraph should not restart the dwell")
+        XCTAssertEqual(visit.noteTop(1_008, openingDelay: 20), ReadingVisit.settleDelay)
+        XCTAssertEqual(ReadingVisit.settleDelay, 0.45, accuracy: 0.001)
+        XCTAssertTrue(visit.hasScrolled)
+        XCTAssertTrue(visit.markSaved(1_008))
+        XCTAssertFalse(visit.markSaved(1_008))
+    }
+
+    func testReadingVisitSavesOnLeaveOnlyAfterAScroll() {
+        var glance = ReadingVisit()
+        XCTAssertEqual(glance.noteTop(8_001, openingDelay: 20), 20)
+        XCTAssertNil(glance.paragraphToSaveOnLeave(), "Opening a section and leaving without scrolling is not a read")
+
+        var visit = ReadingVisit()
+        XCTAssertEqual(visit.noteTop(8_001, openingDelay: 20), 20)
+        XCTAssertEqual(visit.noteTop(8_012, openingDelay: 20), ReadingVisit.settleDelay)
+        XCTAssertEqual(visit.paragraphToSaveOnLeave(), 8_012)
+        XCTAssertNil(visit.paragraphToSaveOnLeave(), "Leaving twice should not save the same place again")
+    }
+
+    func testReadingVisitSavesTheLatestPlaceWhenLeavingAfterAScroll() {
+        var visit = ReadingVisit()
+        _ = visit.noteTop(8_001, openingDelay: 20)
+        _ = visit.noteTop(8_004, openingDelay: 20)
+        XCTAssertTrue(visit.markSaved(8_004))
+        _ = visit.noteTop(8_020, openingDelay: 20)
+        XCTAssertEqual(visit.paragraphToSaveOnLeave(), 8_020)
+    }
+
     @MainActor
     func testHistoryKeepsOneRowPerSection() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

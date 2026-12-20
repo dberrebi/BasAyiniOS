@@ -44,6 +44,54 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars.staticTexts["כי תשא"].waitForExistence(timeout: 15))
     }
 
+    /// Scroll through a section and go straight back, without waiting for a long pause.
+    /// History and Resume must keep that visit.
+    func testScrollingThenLeavingImmediatelySavesHistoryAndResume() throws {
+        let app = launchFreshLibrary()
+        assertResumeIsEmpty(in: app)
+        openHistoryAndAssertEmpty(in: app)
+
+        openVayishlach(in: app)
+        for _ in 0..<6 {
+            app.swipeUp()
+        }
+        goBack(in: app)
+        goBack(in: app)
+
+        let resume = app.descendants(matching: .any)["home.resume"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 15))
+        XCTAssertTrue(
+            resume.label.contains("וישלח"),
+            "Resume did not keep Vayishlach after scrolling and leaving at once: \(resume.label)"
+        )
+        XCTAssertFalse(resume.label.contains("עדיין אין מיקום שמור"), resume.label)
+
+        tap(app, "home.history")
+        let historyRow = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "וישלח"))
+            .firstMatch
+        XCTAssertTrue(
+            historyRow.waitForExistence(timeout: 15),
+            "History stayed empty after scrolling Vayishlach and leaving at once"
+        )
+        XCTAssertFalse(
+            app.staticTexts["המקומות שתקראו יופיעו כאן"].exists,
+            "History still showed the empty state"
+        )
+    }
+
+    /// Opening a section and leaving without scrolling is only a glance, so History
+    /// and Resume stay empty. The launch argument lengthens the opening delay so a
+    /// slow simulator cannot turn that glance into a read.
+    func testBriefGlanceWithoutScrollingDoesNotSaveHistoryOrResume() throws {
+        let app = launchFreshLibrary()
+        openVayishlach(in: app)
+        goBack(in: app)
+        goBack(in: app)
+        assertResumeIsEmpty(in: app)
+        openHistoryAndAssertEmpty(in: app)
+    }
+
     /// Close the app before the next UI test launches it (see StoreScreenshotUITests).
     override func tearDownWithError() throws {
         let app = XCUIApplication()
@@ -51,6 +99,61 @@ final class NavigationUITests: XCTestCase {
             app.terminate()
             _ = app.wait(for: .notRunning, timeout: 30)
         }
+    }
+
+    private func launchFreshLibrary() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-reset-library",
+            "-ui.language", "he",
+            "-reading-opening-delay", "120",
+        ]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["home.resume"].waitForExistence(timeout: 90))
+        return app
+    }
+
+    private func openVayishlach(in app: XCUIApplication) {
+        tap(app, "home.book.1")
+        let vayishlach = app.descendants(matching: .any)["section.8"]
+        for _ in 0..<6 where !(vayishlach.exists && vayishlach.isHittable) {
+            app.swipeUp()
+        }
+        XCTAssertTrue(vayishlach.waitForExistence(timeout: 15), "Vayishlach was not in the Genesis list")
+        vayishlach.tap()
+        let star = app.buttons["שמירה במועדפים"].firstMatch
+        XCTAssertTrue(star.waitForExistence(timeout: 30), "Vayishlach did not open")
+    }
+
+    private func tap(_ app: XCUIApplication, _ identifier: String) {
+        let element = app.descendants(matching: .any)[identifier]
+        XCTAssertTrue(element.waitForExistence(timeout: 15), "Missing \(identifier)")
+        if !element.isHittable {
+            app.swipeUp()
+        }
+        element.tap()
+    }
+
+    private func goBack(in app: XCUIApplication) {
+        let back = app.navigationBars.buttons["BackButton"]
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "Missing Back button")
+        back.tap()
+    }
+
+    private func assertResumeIsEmpty(in app: XCUIApplication) {
+        let resume = app.descendants(matching: .any)["home.resume"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 15))
+        XCTAssertTrue(
+            resume.label.contains("עדיין אין מיקום שמור"),
+            "Resume was not empty: \(resume.label)"
+        )
+    }
+
+    private func openHistoryAndAssertEmpty(in app: XCUIApplication) {
+        tap(app, "home.history")
+        let empty = app.staticTexts["המקומות שתקראו יופיעו כאן"]
+        XCTAssertTrue(empty.waitForExistence(timeout: 15), "History was not empty")
+        goBack(in: app)
     }
 }
 
@@ -164,7 +267,7 @@ final class WalkthroughUITests: XCTestCase {
             pause(1)
             shot("bereshit-paragraph-saved")
         }
-        pause(6) // A paragraph counts as read after it stays at the top for 4 seconds.
+        pause(6) // After a scroll, a paragraph counts as read once it stays at the top briefly.
 
         // Each look is timed from the tap that opens the screen to the tap on Back,
         // which is how long the app sees it on screen. Returning home is not counted.
