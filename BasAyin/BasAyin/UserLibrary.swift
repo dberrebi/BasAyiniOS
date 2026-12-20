@@ -106,6 +106,10 @@ final class UserLibrary {
 
     init(storageURL: URL? = nil) {
         self.storageURL = storageURL
+        // UI tests pass `-reset-library` so History and Resume start empty.
+        if storageURL == nil, ProcessInfo.processInfo.arguments.contains("-reset-library") {
+            try? FileManager.default.removeItem(at: fileURL)
+        }
         load()
     }
 

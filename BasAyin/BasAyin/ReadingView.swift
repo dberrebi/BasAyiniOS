@@ -38,6 +38,54 @@ private enum ReadingRow: Identifiable {
     }
 }
 
+/// Tracks whether a reading screen counts as a visit for Resume and History.
+/// A glance that never scrolls waits for the long opening delay. After a scroll,
+/// a short pause is enough, and leaving the screen saves the current place at once.
+struct ReadingVisit: Equatable {
+    /// After the reader has scrolled, a paragraph counts once it stays at the top this long.
+    /// Matches the Android reader's 450 ms pause.
+    static let settleDelay: TimeInterval = 0.45
+    /// Without scrolling, the opening paragraph counts only after this long.
+    static let defaultOpeningDelay: TimeInterval = 20
+
+    private(set) var initialTopID: Int?
+    private(set) var topID: Int?
+    private(set) var hasScrolled = false
+    private(set) var trackedParagraphID: Int?
+
+    /// Records the paragraph now at the top. Returns how long it must stay there
+    /// before it is saved, or nil when the top paragraph has not changed.
+    mutating func noteTop(
+        _ id: Int,
+        openingDelay: TimeInterval,
+        settleDelay: TimeInterval = Self.settleDelay
+    ) -> TimeInterval? {
+        guard id != topID else { return nil }
+        topID = id
+        if initialTopID == nil {
+            initialTopID = id
+        } else if id != initialTopID {
+            hasScrolled = true
+        }
+        return hasScrolled ? settleDelay : openingDelay
+    }
+
+    /// Marks `id` as saved if it is not already the last saved paragraph.
+    mutating func markSaved(_ id: Int) -> Bool {
+        guard id != trackedParagraphID else { return false }
+        trackedParagraphID = id
+        return true
+    }
+
+    /// Leaving after a scroll saves the current top even if the settle delay has not finished.
+    /// Leaving after only a glance does not.
+    mutating func paragraphToSaveOnLeave() -> Int? {
+        guard hasScrolled, let id = topID else { return nil }
+        guard markSaved(id) else { return nil }
+        return id
+    }
+}
+
 struct ReadingView: View {
     let route: ReadingRoute
     @Environment(AppSettings.self) private var settings
@@ -46,27 +94,31 @@ struct ReadingView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var rows: [ReadingRow] = []
     @State private var allowTracking = false
-    @State private var trackedParagraphID: Int?
-    @State private var initialTopID: Int?
-    @State private var topID: Int?
-    @State private var hasScrolled = false
+    @State private var visit = ReadingVisit()
     @State private var dwell: Task<Void, Never>?
     /// The star grows with the system text size, so at the largest sizes it keeps clear of the text.
     @ScaledMetric(relativeTo: .body) private var starSize: CGFloat = 32
 
-    /// A paragraph becomes the saved place only after it stays at the top this long
-    /// once the reader has scrolled, so flicking through a section does not count.
-    private static let settleDelay: UInt64 = 4_000_000_000
+    /// After a scroll, a paragraph counts once it stays at the top this long.
+    /// UI tests can lengthen it with `-reading-settle-delay <seconds>`, so leaving
+    /// immediately still has to save on disappear even on a slow simulator.
+    private static let settleDelay: TimeInterval = {
+        if let value = AppSettings.launchValue("-reading-settle-delay"),
+           let seconds = Double(value), seconds > 0 {
+            return seconds
+        }
+        return ReadingVisit.settleDelay
+    }()
     /// Without any scrolling, the paragraph a screen opened on counts only after this
     /// long (20 seconds), so opening This week just to look does not count. UI tests can
     /// lengthen it with `-reading-opening-delay <seconds>`, so a brief look stays brief
     /// on a slow simulator.
-    private static let openingDelay: UInt64 = {
+    private static let openingDelay: TimeInterval = {
         if let value = AppSettings.launchValue("-reading-opening-delay"),
            let seconds = Double(value), seconds > 0 {
-            return UInt64(seconds * 1_000_000_000)
+            return seconds
         }
-        return 20_000_000_000
+        return ReadingVisit.defaultOpeningDelay
     }()
 
     var body: some View {
@@ -95,6 +147,12 @@ struct ReadingView: View {
             }
             .onDisappear {
                 dwell?.cancel()
+                dwell = nil
+                // A scroll is a real visit. Save the place even if Back is tapped
+                // before the short settle delay finishes.
+                if let id = visit.paragraphToSaveOnLeave() {
+                    savePlace(id)
+                }
             }
         }
         .studyBar(title: navigationTitle)
@@ -249,28 +307,31 @@ struct ReadingView: View {
             .padding(.top, 28)
     }
 
-    /// Only a real read replaces the saved place (Resume and History): a paragraph that
-    /// stays at the top for a while. Opening a screen to look, or flicking through it,
-    /// does not. Leaving the screen first cancels the pending save.
+    /// Only a real read replaces the saved place (Resume and History). After a scroll,
+    /// a paragraph counts once it stays at the top briefly, matching the Android reader.
+    /// Opening a screen just to look does not count until the longer opening delay.
+    /// Leaving after a scroll saves at once, so History and Resume keep the visit.
     private func noteVisibleParagraph(_ anchors: [ReadingAnchor]) {
         guard allowTracking else { return }
         let nearTop = anchors.filter { $0.minY >= -8 && $0.minY < 140 }
-        guard let pick = nearTop.min(by: { $0.minY < $1.minY }), pick.id != topID else { return }
-        topID = pick.id
-        if initialTopID == nil {
-            initialTopID = pick.id
-        } else if pick.id != initialTopID {
-            hasScrolled = true
-        }
-        let delay = hasScrolled ? Self.settleDelay : Self.openingDelay
+        guard let pick = nearTop.min(by: { $0.minY < $1.minY }),
+              let delay = visit.noteTop(
+                pick.id,
+                openingDelay: Self.openingDelay,
+                settleDelay: Self.settleDelay
+              ) else { return }
         let id = pick.id
         dwell?.cancel()
         dwell = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: delay)
-            guard !Task.isCancelled, id != trackedParagraphID, let paragraph = store.paragraph(id: id) else { return }
-            trackedParagraphID = id
-            library.note(paragraph)
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, visit.markSaved(id) else { return }
+            savePlace(id)
         }
+    }
+
+    private func savePlace(_ id: Int) {
+        guard let paragraph = store.paragraph(id: id) else { return }
+        library.note(paragraph)
     }
 
     private func anchor(for id: Int) -> some View {
